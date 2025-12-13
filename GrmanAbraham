@@ -8,441 +8,356 @@ from tkinter import ttk, messagebox
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
 
+# Načítanie CSV a predbežná úprava dát
+try:
+    # Predpokladá sa, že 'car_price_prediction_.csv' je v rovnakej zložke
+    df = pd.read_csv('car_price_prediction_.csv')
+    df.columns = df.columns.str.lower()
+except FileNotFoundError:
+    # Vytvorenie základných dát, ak súbor chýba
+    data = {
+        'year': [2010, 2015, 2020, 2018, 2005],
+        'mileage': [150000, 80000, 20000, 40000, 200000],
+        'price': [5000, 12000, 25000, 18000, 2000],
+        'engine size': [1.6, 2.0, 1.5, 2.0, 1.9],
+        'condition': ['Used', 'Used', 'Like New', 'Like New', 'Used'],
+        'brand': ['Ford', 'Toyota', 'Honda', 'BMW', 'VW'],
+        'model': ['Focus', 'Corolla', 'Civic', '320i', 'Golf']
+    }
+    df = pd.DataFrame(data)
 
-#načítanie CSV
-df = pd.read_csv('car_price_prediction_.csv')
-df.columns = df.columns.str.lower()
-
-#zabezpečíme, že vstupy sú číselné
+# Zabezpečíme, že vstupy sú číselné
 numeric_cols = ['year', 'mileage', 'price', 'engine size']
 for col in numeric_cols:
     if col in df.columns:
         df[col] = pd.to_numeric(df[col], errors='coerce')
 
-#prevod stavu auta na skóre (New / Used / Like New)
+# Prevod stavu auta na skóre (New / Used / Like New)
 condition_map = {
-    'Used': 30,
-    'Like New': 80,
-    'New': 100,
-    'used': 30,
-    'like new': 80,
-    'new': 100
+    'Used': 30, 'Like New': 80, 'New': 100,
+    'used': 30, 'like new': 80, 'new': 100
 }
 
 if 'condition' in df.columns:
     df['condition_score'] = df['condition'].map(condition_map)
 else:
-    df['condition_score'] = 60  # fallback priemer
+    df['condition_score'] = 60  # záložný priemer
 
-#odstránime riadky s NaN a pridáme ID
+# Odstránime riadky s NaN a pridáme ID
 required_cols = ['year', 'mileage', 'price', 'engine size', 'condition_score', 'brand', 'model']
 df = df.dropna(subset=required_cols).reset_index(drop=True)
 df['_id'] = df.index  # unikátne ID pre každý riadok
 
-
-#pomocná funkcia na štatistiky
-def get_stats(series):
+# Pomocná funkcia na štatistiky
+def zisti_statistiky(seria):
     return {
-        'min': float(series.min()),
-        'q1': float(series.quantile(0.25)),
-        'median': float(series.median()),
-        'q3': float(series.quantile(0.75)),
-        'max': float(series.max())
+        'min': float(seria.min()),
+        'q1': float(seria.quantile(0.25)),
+        'median': float(seria.median()),
+        'q3': float(seria.quantile(0.75)),
+        'max': float(seria.max())
     }
 
-
-#definícia fuzzy systému dynamicky podľa vybraných vstupov
-def create_fuzzy_system(df_local, selected_vars):
+# Definícia fuzzy systému
+def vytvor_fuzzy_system(df_local, vybrane_premenne):
     """
-    selected_vars je zoznam napr. ['year', 'price', 'mileage']
-    len tieto premenné sa použijú vo fuzzy systéme
     Funkcia vracia:
         - sim: ControlSystemSimulation
-        - desc_text: textový popis intervalov a pravidiel
-        - antecedents: dict názov -> Antecedent
-        - attract: Consequent
+        - popis_text: textový popis intervalov a pravidiel
+        - antecedenty: dict názov -> Antecedent
+        - atraktivita: Consequent
     """
-    if not selected_vars:
+    if not vybrane_premenne:
         raise ValueError("Musí byť vybraná aspoň jedna premenná.")
 
-    antecedents = {}
-    explain_lines = []
+    antecedenty = {}
+    popis_riadky = []
 
-    explain_lines.append("Vybrané parametre: " + ", ".join(selected_vars))
-    explain_lines.append("")
+    popis_riadky.append("Vybrané parametre: " + ", ".join(vybrane_premenne))
+    popis_riadky.append("")
 
-    #fuzzy výstup (atraktívnosť 0–100)
-    attract = ctrl.Consequent(np.arange(0, 101, 1), 'attract')
+    # --- UPRAVENÁ SEKCIA PRE ATRAKTIVITU (0-1) ---
+    # Fuzzy výstup: Atraktivita (Interval 0.0 do 1.0)
+    # Defuzzification: centroid (stredná hodnota)
+    atraktivita = ctrl.Consequent(np.linspace(0, 1, 101), 'atraktivita')
+    atraktivita.defuzzify_method = 'centroid' # Nastaví defuzzifikáciu na strednú hodnotu
 
-    # päť úrovní atraktivity
-    attract['very_low'] = fuzz.trimf(attract.universe, [0, 0, 25])
-    attract['low'] = fuzz.trimf(attract.universe, [15, 30, 45])
-    attract['mid'] = fuzz.trimf(attract.universe, [40, 50, 60])
-    attract['high'] = fuzz.trimf(attract.universe, [55, 70, 85])
-    attract['very_high'] = fuzz.trimf(attract.universe, [75, 100, 100])
+    # Päť úrovní atraktivity, škálované na [0, 1]
+    atraktivita['velmi_nizka'] = fuzz.trimf(atraktivita.universe, [0.00, 0.00, 0.25])
+    atraktivita['nizka']       = fuzz.trimf(atraktivita.universe, [0.15, 0.30, 0.45])
+    atraktivita['stredna']     = fuzz.trimf(atraktivita.universe, [0.40, 0.50, 0.60])
+    atraktivita['vysoka']      = fuzz.trimf(atraktivita.universe, [0.55, 0.70, 0.85])
+    atraktivita['velmi_vysoka']= fuzz.trimf(atraktivita.universe, [0.75, 1.00, 1.00])
 
-    explain_lines.append("Výstupná premenná: attract (0–100)")
-    explain_lines.append("  very_low  ≈ [0, 0, 25]")
-    explain_lines.append("  low       ≈ [15, 30, 45]")
-    explain_lines.append("  mid       ≈ [40, 50, 60]")
-    explain_lines.append("  high      ≈ [55, 70, 85]")
-    explain_lines.append("  very_high ≈ [75, 100, 100]")
-    explain_lines.append("")
+    popis_riadky.append("Výstupná premenná: atraktivita (0.0 - 1.0)")
+    popis_riadky.append("  velmi_nizka  ≈ [0.00, 0.00, 0.25]")
+    popis_riadky.append("  nizka        ≈ [0.15, 0.30, 0.45]")
+    popis_riadky.append("  stredna      ≈ [0.40, 0.50, 0.60]")
+    popis_riadky.append("  vysoka       ≈ [0.55, 0.70, 0.85]")
+    popis_riadky.append("  velmi_vysoka ≈ [0.75, 1.00, 1.00]")
+    popis_riadky.append(f"  Metóda defuzzifikácie: {atraktivita.defuzzify_method} (stredná hodnota)")
+    popis_riadky.append("")
+    # --- KONIEC UPRAVENEJ SEKCIÍ ---
 
-    #vytvorenie fuzzy vstupov podľa výberu
-    for var in selected_vars:
+    # Vytvorenie fuzzy vstupov podľa výberu
+    for var in vybrane_premenne:
         if var == 'year':
-            stats = get_stats(df_local['year'])
+            stats = zisti_statistiky(df_local['year'])
             uni = np.linspace(stats['min'], stats['max'], 1000)
-            year = ctrl.Antecedent(uni, 'year')
-            year['very_low'] = fuzz.trimf(uni, [stats['min'], stats['min'], stats['q1']])
-            year['low'] = fuzz.trimf(uni, [stats['min'], stats['q1'], stats['median']])
-            year['mid'] = fuzz.trimf(uni, [stats['q1'], stats['median'], stats['q3']])
-            year['high'] = fuzz.trimf(uni, [stats['median'], stats['q3'], stats['max']])
-            year['very_high'] = fuzz.trimf(uni, [stats['q3'], stats['max'], stats['max']])
-            antecedents['year'] = year
+            rok = ctrl.Antecedent(uni, 'rok')
+            rok['velmi_nizky'] = fuzz.trimf(uni, [stats['min'], stats['min'], stats['q1']])
+            rok['nizky'] = fuzz.trimf(uni, [stats['min'], stats['q1'], stats['median']])
+            rok['stredny'] = fuzz.trimf(uni, [stats['q1'], stats['median'], stats['q3']])
+            rok['vysoky'] = fuzz.trimf(uni, [stats['median'], stats['q3'], stats['max']])
+            rok['velmi_vysoky'] = fuzz.trimf(uni, [stats['q3'], stats['max'], stats['max']])
+            antecedenty['year'] = rok
 
-            explain_lines.append("Vstup: year (rok výroby)")
-            explain_lines.append(f"  very_low  = [{stats['min']:.0f}, {stats['min']:.0f}, {stats['q1']:.0f}]")
-            explain_lines.append(f"  low       = [{stats['min']:.0f}, {stats['q1']:.0f}, {stats['median']:.0f}]")
-            explain_lines.append(f"  mid       = [{stats['q1']:.0f}, {stats['median']:.0f}, {stats['q3']:.0f}]")
-            explain_lines.append(f"  high      = [{stats['median']:.0f}, {stats['q3']:.0f}, {stats['max']:.0f}]")
-            explain_lines.append(f"  very_high = [{stats['q3']:.0f}, {stats['max']:.0f}, {stats['max']:.0f}]")
-            explain_lines.append("")
+            popis_riadky.append("Vstup: rok (year)")
+            popis_riadky.append(f"  velmi_nizky = [{stats['min']:.0f}, {stats['min']:.0f}, {stats['q1']:.0f}]")
+            popis_riadky.append(f"  nizky       = [{stats['min']:.0f}, {stats['q1']:.0f}, {stats['median']:.0f}]")
+            popis_riadky.append(f"  stredny     = [{stats['q1']:.0f}, {stats['median']:.0f}, {stats['q3']:.0f}]")
+            popis_riadky.append(f"  vysoky      = [{stats['median']:.0f}, {stats['q3']:.0f}, {stats['max']:.0f}]")
+            popis_riadky.append(f"  velmi_vysoky= [{stats['q3']:.0f}, {stats['max']:.0f}, {stats['max']:.0f}]")
+            popis_riadky.append("")
 
         elif var == 'mileage':
-            stats = get_stats(df_local['mileage'])
+            stats = zisti_statistiky(df_local['mileage'])
             uni = np.linspace(stats['min'], stats['max'], 1000)
-            mileage = ctrl.Antecedent(uni, 'mileage')
-            mileage['very_low'] = fuzz.trimf(uni, [stats['min'], stats['min'], stats['q1']])
-            mileage['low'] = fuzz.trimf(uni, [stats['min'], stats['q1'], stats['median']])
-            mileage['mid'] = fuzz.trimf(uni, [stats['q1'], stats['median'], stats['q3']])
-            mileage['high'] = fuzz.trimf(uni, [stats['median'], stats['q3'], stats['max']])
-            mileage['very_high'] = fuzz.trimf(uni, [stats['q3'], stats['max'], stats['max']])
-            antecedents['mileage'] = mileage
+            najazd = ctrl.Antecedent(uni, 'najazd')
+            najazd['velmi_maly'] = fuzz.trimf(uni, [stats['min'], stats['min'], stats['q1']])
+            najazd['maly'] = fuzz.trimf(uni, [stats['min'], stats['q1'], stats['median']])
+            najazd['stredny'] = fuzz.trimf(uni, [stats['q1'], stats['median'], stats['q3']])
+            najazd['velky'] = fuzz.trimf(uni, [stats['median'], stats['q3'], stats['max']])
+            najazd['velmi_velky'] = fuzz.trimf(uni, [stats['q3'], stats['max'], stats['max']])
+            antecedenty['mileage'] = najazd
 
-            explain_lines.append("Vstup: mileage (najazdené míle/km)")
-            explain_lines.append(f"  very_low  = [{stats['min']:.0f}, {stats['min']:.0f}, {stats['q1']:.0f}]")
-            explain_lines.append(f"  low       = [{stats['min']:.0f}, {stats['q1']:.0f}, {stats['median']:.0f}]")
-            explain_lines.append(f"  mid       = [{stats['q1']:.0f}, {stats['median']:.0f}, {stats['q3']:.0f}]")
-            explain_lines.append(f"  high      = [{stats['median']:.0f}, {stats['q3']:.0f}, {stats['max']:.0f}]")
-            explain_lines.append(f"  very_high = [{stats['q3']:.0f}, {stats['max']:.0f}, {stats['max']:.0f}]")
-            explain_lines.append("")
+            popis_riadky.append("Vstup: najazd (mileage)")
+            popis_riadky.append(f"  velmi_maly  = [{stats['min']:.0f}, {stats['min']:.0f}, {stats['q1']:.0f}]")
+            popis_riadky.append(f"  maly        = [{stats['min']:.0f}, {stats['q1']:.0f}, {stats['median']:.0f}]")
+            popis_riadky.append(f"  stredny     = [{stats['q1']:.0f}, {stats['median']:.0f}, {stats['q3']:.0f}]")
+            popis_riadky.append(f"  velky       = [{stats['median']:.0f}, {stats['q3']:.0f}, {stats['max']:.0f}]")
+            popis_riadky.append(f"  velmi_velky = [{stats['q3']:.0f}, {stats['max']:.0f}, {stats['max']:.0f}]")
+            popis_riadky.append("")
 
         elif var == 'price':
-            stats = get_stats(df_local['price'])
+            stats = zisti_statistiky(df_local['price'])
             uni = np.linspace(stats['min'], stats['max'], 1000)
-            price = ctrl.Antecedent(uni, 'price')
-            price['very_low'] = fuzz.trimf(uni, [stats['min'], stats['min'], stats['q1']])
-            price['low'] = fuzz.trimf(uni, [stats['min'], stats['q1'], stats['median']])
-            price['mid'] = fuzz.trimf(uni, [stats['q1'], stats['median'], stats['q3']])
-            price['high'] = fuzz.trimf(uni, [stats['median'], stats['q3'], stats['max']])
-            price['very_high'] = fuzz.trimf(uni, [stats['q3'], stats['max'], stats['max']])
-            antecedents['price'] = price
+            cena = ctrl.Antecedent(uni, 'cena')
+            cena['velmi_nizka'] = fuzz.trimf(uni, [stats['min'], stats['min'], stats['q1']])
+            cena['nizka'] = fuzz.trimf(uni, [stats['min'], stats['q1'], stats['median']])
+            cena['stredna'] = fuzz.trimf(uni, [stats['q1'], stats['median'], stats['q3']])
+            cena['vysoka'] = fuzz.trimf(uni, [stats['median'], stats['q3'], stats['max']])
+            cena['velmi_vysoka'] = fuzz.trimf(uni, [stats['q3'], stats['max'], stats['max']])
+            antecedenty['price'] = cena
 
-            explain_lines.append("Vstup: price (cena)")
-            explain_lines.append(f"  very_low  = [{stats['min']:.0f}, {stats['min']:.0f}, {stats['q1']:.0f}]")
-            explain_lines.append(f"  low       = [{stats['min']:.0f}, {stats['q1']:.0f}, {stats['median']:.0f}]")
-            explain_lines.append(f"  mid       = [{stats['q1']:.0f}, {stats['median']:.0f}, {stats['q3']:.0f}]")
-            explain_lines.append(f"  high      = [{stats['median']:.0f}, {stats['q3']:.0f}, {stats['max']:.0f}]")
-            explain_lines.append(f"  very_high = [{stats['q3']:.0f}, {stats['max']:.0f}, {stats['max']:.0f}]")
-            explain_lines.append("")
+            popis_riadky.append("Vstup: cena (price)")
+            popis_riadky.append(f"  velmi_nizka = [{stats['min']:.0f}, {stats['min']:.0f}, {stats['q1']:.0f}]")
+            popis_riadky.append(f"  nizka       = [{stats['min']:.0f}, {stats['q1']:.0f}, {stats['median']:.0f}]")
+            popis_riadky.append(f"  stredna     = [{stats['q1']:.0f}, {stats['median']:.0f}, {stats['q3']:.0f}]")
+            popis_riadky.append(f"  vysoka      = [{stats['median']:.0f}, {stats['q3']:.0f}, {stats['max']:.0f}]")
+            popis_riadky.append(f"  velmi_vysoka= [{stats['q3']:.0f}, {stats['max']:.0f}, {stats['max']:.0f}]")
+            popis_riadky.append("")
 
         elif var == 'engine':
-            stats = get_stats(df_local['engine size'])
+            stats = zisti_statistiky(df_local['engine size'])
             uni = np.linspace(stats['min'], stats['max'], 1000)
-            engine = ctrl.Antecedent(uni, 'engine')
-            engine['very_low'] = fuzz.trimf(uni, [stats['min'], stats['min'], stats['q1']])
-            engine['low'] = fuzz.trimf(uni, [stats['min'], stats['q1'], stats['median']])
-            engine['mid'] = fuzz.trimf(uni, [stats['q1'], stats['median'], stats['q3']])
-            engine['high'] = fuzz.trimf(uni, [stats['median'], stats['q3'], stats['max']])
-            engine['very_high'] = fuzz.trimf(uni, [stats['q3'], stats['max'], stats['max']])
-            antecedents['engine'] = engine
+            motor = ctrl.Antecedent(uni, 'motor')
+            motor['velmi_maly'] = fuzz.trimf(uni, [stats['min'], stats['min'], stats['q1']])
+            motor['maly'] = fuzz.trimf(uni, [stats['min'], stats['q1'], stats['median']])
+            motor['stredny'] = fuzz.trimf(uni, [stats['q1'], stats['median'], stats['q3']])
+            motor['velky'] = fuzz.trimf(uni, [stats['median'], stats['q3'], stats['max']])
+            motor['velmi_velky'] = fuzz.trimf(uni, [stats['q3'], stats['max'], stats['max']])
+            antecedenty['engine'] = motor
 
-            explain_lines.append("Vstup: engine (veľkosť motora)")
-            explain_lines.append(f"  very_low  = [{stats['min']:.2f}, {stats['min']:.2f}, {stats['q1']:.2f}]")
-            explain_lines.append(f"  low       = [{stats['min']:.2f}, {stats['q1']:.2f}, {stats['median']:.2f}]")
-            explain_lines.append(f"  mid       = [{stats['q1']:.2f}, {stats['median']:.2f}, {stats['q3']:.2f}]")
-            explain_lines.append(f"  high      = [{stats['median']:.2f}, {stats['q3']:.2f}, {stats['max']:.2f}]")
-            explain_lines.append(f"  very_high = [{stats['q3']:.2f}, {stats['max']:.2f}, {stats['max']:.2f}]")
-            explain_lines.append("")
+            popis_riadky.append("Vstup: motor (engine)")
+            popis_riadky.append(f"  velmi_maly  = [{stats['min']:.2f}, {stats['min']:.2f}, {stats['q1']:.2f}]")
+            popis_riadky.append(f"  maly        = [{stats['min']:.2f}, {stats['q1']:.2f}, {stats['median']:.2f}]")
+            popis_riadky.append(f"  stredny     = [{stats['q1']:.2f}, {stats['median']:.2f}, {stats['q3']:.2f}]")
+            popis_riadky.append(f"  velky       = [{stats['median']:.2f}, {stats['q3']:.2f}, {stats['max']:.2f}]")
+            popis_riadky.append(f"  velmi_velky = [{stats['q3']:.2f}, {stats['max']:.2f}, {stats['max']:.2f}]")
+            popis_riadky.append("")
 
         elif var == 'condition_score':
             uni = np.linspace(0, 100, 101)
-            cond = ctrl.Antecedent(uni, 'condition_score')
-            cond['very_low'] = fuzz.trimf(uni, [0, 0, 25])
-            cond['low'] = fuzz.trimf(uni, [15, 30, 45])
-            cond['mid'] = fuzz.trimf(uni, [40, 50, 60])
-            cond['high'] = fuzz.trimf(uni, [55, 70, 85])
-            cond['very_high'] = fuzz.trimf(uni, [75, 100, 100])
-            antecedents['condition_score'] = cond
+            stav = ctrl.Antecedent(uni, 'stav')
+            stav['velmi_zly'] = fuzz.trimf(uni, [0, 0, 25])
+            stav['zly'] = fuzz.trimf(uni, [15, 30, 45])
+            stav['stredny'] = fuzz.trimf(uni, [40, 50, 60])
+            stav['dobry'] = fuzz.trimf(uni, [55, 70, 85])
+            stav['velmi_dobry'] = fuzz.trimf(uni, [75, 100, 100])
+            antecedenty['condition_score'] = stav
 
-            explain_lines.append("Vstup: condition_score (stav auta 0–100)")
-            explain_lines.append("  very_low  = [0, 0, 25]")
-            explain_lines.append("  low       = [15, 30, 45]")
-            explain_lines.append("  mid       = [40, 50, 60]")
-            explain_lines.append("  high      = [55, 70, 85]")
-            explain_lines.append("  very_high = [75, 100, 100]")
-            explain_lines.append("")
+            popis_riadky.append("Vstup: stav (condition_score 0-100)")
+            popis_riadky.append("  velmi_zly  = [0, 0, 25]")
+            popis_riadky.append("  zly        = [15, 30, 45]")
+            popis_riadky.append("  stredny    = [40, 50, 60]")
+            popis_riadky.append("  dobry      = [55, 70, 85]")
+            popis_riadky.append("  velmi_dobry= [75, 100, 100]")
+            popis_riadky.append("")
 
-    #PRAVIDLÁ: základné
-    rules = []
-    explain_lines.append("ZÁKLADNÉ PRAVIDLÁ (pre jednotlivé premenné):")
+    # PRAVIDLÁ: Základné
+    pravidla = []
+    popis_riadky.append("ZÁKLADNÉ PRAVIDLÁ (pre jednotlivé premenné):")
 
-    for var in selected_vars:
+    for var in vybrane_premenne:
         if var == 'year':
-            year = antecedents['year']
-            rules.append(ctrl.Rule(year['very_high'], attract['very_high']))
-            rules.append(ctrl.Rule(year['high'], attract['high']))
-            rules.append(ctrl.Rule(year['mid'], attract['mid']))
-            rules.append(ctrl.Rule(year['low'], attract['low']))
-            rules.append(ctrl.Rule(year['very_low'], attract['very_low']))
-
-            explain_lines.append("  Rok (year):")
-            explain_lines.append("    IF year IS very_high THEN attract IS very_high")
-            explain_lines.append("    IF year IS high      THEN attract IS high")
-            explain_lines.append("    IF year IS mid       THEN attract IS mid")
-            explain_lines.append("    IF year IS low       THEN attract IS low")
-            explain_lines.append("    IF year IS very_low  THEN attract IS very_low")
+            rok = antecedenty['year']
+            pravidla.append(ctrl.Rule(rok['velmi_vysoky'], atraktivita['velmi_vysoka']))
+            pravidla.append(ctrl.Rule(rok['vysoky'], atraktivita['vysoka']))
+            pravidla.append(ctrl.Rule(rok['stredny'], atraktivita['stredna']))
+            pravidla.append(ctrl.Rule(rok['nizky'], atraktivita['nizka']))
+            pravidla.append(ctrl.Rule(rok['velmi_nizky'], atraktivita['velmi_nizka']))
+            popis_riadky.append("  Pravidlá pre Rok (Priama závislosť)")
 
         elif var == 'mileage':
-            mileage = antecedents['mileage']
-            rules.append(ctrl.Rule(mileage['very_low'], attract['very_high']))
-            rules.append(ctrl.Rule(mileage['low'], attract['high']))
-            rules.append(ctrl.Rule(mileage['mid'], attract['mid']))
-            rules.append(ctrl.Rule(mileage['high'], attract['low']))
-            rules.append(ctrl.Rule(mileage['very_high'], attract['very_low']))
-
-            explain_lines.append("  Najazdené (mileage):")
-            explain_lines.append("    IF mileage IS very_low  THEN attract IS very_high")
-            explain_lines.append("    IF mileage IS low       THEN attract IS high")
-            explain_lines.append("    IF mileage IS mid       THEN attract IS mid")
-            explain_lines.append("    IF mileage IS high      THEN attract IS low")
-            explain_lines.append("    IF mileage IS very_high THEN attract IS very_low")
+            najazd = antecedenty['mileage']
+            pravidla.append(ctrl.Rule(najazd['velmi_maly'], atraktivita['velmi_vysoka']))
+            pravidla.append(ctrl.Rule(najazd['maly'], atraktivita['vysoka']))
+            pravidla.append(ctrl.Rule(najazd['stredny'], atraktivita['stredna']))
+            pravidla.append(ctrl.Rule(najazd['velky'], atraktivita['nizka']))
+            pravidla.append(ctrl.Rule(najazd['velmi_velky'], atraktivita['velmi_nizka']))
+            popis_riadky.append("  Pravidlá pre Najazd (Nepriama závislosť)")
 
         elif var == 'price':
-            price = antecedents['price']
-            rules.append(ctrl.Rule(price['very_low'], attract['very_high']))
-            rules.append(ctrl.Rule(price['low'], attract['high']))
-            rules.append(ctrl.Rule(price['mid'], attract['mid']))
-            rules.append(ctrl.Rule(price['high'], attract['low']))
-            rules.append(ctrl.Rule(price['very_high'], attract['very_low']))
-
-            explain_lines.append("  Cena (price):")
-            explain_lines.append("    IF price IS very_low  THEN attract IS very_high")
-            explain_lines.append("    IF price IS low       THEN attract IS high")
-            explain_lines.append("    IF price IS mid       THEN attract IS mid")
-            explain_lines.append("    IF price IS high      THEN attract IS low")
-            explain_lines.append("    IF price IS very_high THEN attract IS very_low")
+            cena = antecedenty['price']
+            pravidla.append(ctrl.Rule(cena['velmi_nizka'], atraktivita['velmi_vysoka']))
+            pravidla.append(ctrl.Rule(cena['nizka'], atraktivita['vysoka']))
+            pravidla.append(ctrl.Rule(cena['stredna'], atraktivita['stredna']))
+            pravidla.append(ctrl.Rule(cena['vysoka'], atraktivita['nizka']))
+            pravidla.append(ctrl.Rule(cena['velmi_vysoka'], atraktivita['velmi_nizka']))
+            popis_riadky.append("  Pravidlá pre Cenu (Nepriama závislosť)")
 
         elif var == 'engine':
-            engine = antecedents['engine']
-            rules.append(ctrl.Rule(engine['very_high'], attract['very_high']))
-            rules.append(ctrl.Rule(engine['high'], attract['high']))
-            rules.append(ctrl.Rule(engine['mid'], attract['mid']))
-            rules.append(ctrl.Rule(engine['low'], attract['low']))
-            rules.append(ctrl.Rule(engine['very_low'], attract['very_low']))
-
-            explain_lines.append("  Motor (engine):")
-            explain_lines.append("    IF engine IS very_high THEN attract IS very_high")
-            explain_lines.append("    IF engine IS high      THEN attract IS high")
-            explain_lines.append("    IF engine IS mid       THEN attract IS mid")
-            explain_lines.append("    IF engine IS low       THEN attract IS low")
-            explain_lines.append("    IF engine IS very_low  THEN attract IS very_low")
+            motor = antecedenty['engine']
+            pravidla.append(ctrl.Rule(motor['velmi_velky'], atraktivita['velmi_vysoka']))
+            pravidla.append(ctrl.Rule(motor['velky'], atraktivita['vysoka']))
+            pravidla.append(ctrl.Rule(motor['stredny'], atraktivita['stredna']))
+            pravidla.append(ctrl.Rule(motor['maly'], atraktivita['nizka']))
+            pravidla.append(ctrl.Rule(motor['velmi_maly'], atraktivita['velmi_nizka']))
+            popis_riadky.append("  Pravidlá pre Motor (Priama závislosť)")
 
         elif var == 'condition_score':
-            cond = antecedents['condition_score']
-            rules.append(ctrl.Rule(cond['very_high'], attract['very_high']))
-            rules.append(ctrl.Rule(cond['high'], attract['high']))
-            rules.append(ctrl.Rule(cond['mid'], attract['mid']))
-            rules.append(ctrl.Rule(cond['low'], attract['low']))
-            rules.append(ctrl.Rule(cond['very_low'], attract['very_low']))
+            stav = antecedenty['condition_score']
+            pravidla.append(ctrl.Rule(stav['velmi_dobry'], atraktivita['velmi_vysoka']))
+            pravidla.append(ctrl.Rule(stav['dobry'], atraktivita['vysoka']))
+            pravidla.append(ctrl.Rule(stav['stredny'], atraktivita['stredna']))
+            pravidla.append(ctrl.Rule(stav['zly'], atraktivita['nizka']))
+            pravidla.append(ctrl.Rule(stav['velmi_zly'], atraktivita['velmi_nizka']))
+            popis_riadky.append("  Pravidlá pre Stav (Priama závislosť)")
 
-            explain_lines.append("  Stav (condition_score):")
-            explain_lines.append("    IF condition IS very_high THEN attract IS very_high")
-            explain_lines.append("    IF condition IS high      THEN attract IS high")
-            explain_lines.append("    IF condition IS mid       THEN attract IS mid")
-            explain_lines.append("    IF condition IS low       THEN attract IS low")
-            explain_lines.append("    IF condition IS very_low  THEN attract IS very_low")
+    popis_riadky.append("")
+    popis_riadky.append("KOMBINOVANÉ PRAVIDLÁ:")
 
-    explain_lines.append("")
-    explain_lines.append("KOMBINOVANÉ PRAVIDLÁ:")
+    # 1) rok + najazd + stav
+    if all(v in vybrane_premenne for v in ['year', 'mileage', 'condition_score']):
+        rok = antecedenty['year']
+        najazd = antecedenty['mileage']
+        stav = antecedenty['condition_score']
+        pravidla.append(ctrl.Rule(
+            rok['vysoky'] & najazd['maly'] & (stav['dobry'] | stav['velmi_dobry']),
+            atraktivita['velmi_vysoka']
+        ))
+        pravidla.append(ctrl.Rule(
+            rok['velmi_nizky'] & najazd['velmi_velky'] & (stav['zly'] | stav['velmi_zly']),
+            atraktivita['velmi_nizka']
+        ))
+        popis_riadky.append("  Kombinované: Rok + Najazd + Stav")
 
-    #KOMBINOVANÉ PRAVIDLÁ
+    # 2) cena + najazd
+    if all(v in vybrane_premenne for v in ['price', 'mileage']):
+        cena = antecedenty['price']
+        najazd = antecedenty['mileage']
+        pravidla.append(ctrl.Rule(
+            (cena['velmi_nizka'] | cena['nizka']) & (najazd['velmi_maly'] | najazd['maly']),
+            atraktivita['velmi_vysoka']
+        ))
+        pravidla.append(ctrl.Rule(
+            (cena['vysoka'] | cena['velmi_vysoka']) & (najazd['velky'] | najazd['velmi_velky']),
+            atraktivita['velmi_nizka']
+        ))
+        popis_riadky.append("  Kombinované: Cena + Najazd")
 
-    # 1) year + mileage + condition
-    if all(v in selected_vars for v in ['year', 'mileage', 'condition_score']):
-        year = antecedents['year']
-        mileage = antecedents['mileage']
-        cond = antecedents['condition_score']
+    # 3) cena + stav
+    if all(v in vybrane_premenne for v in ['price', 'condition_score']):
+        cena = antecedenty['price']
+        stav = antecedenty['condition_score']
+        pravidla.append(ctrl.Rule(
+            (cena['velmi_nizka'] | cena['nizka']) & (stav['dobry'] | stav['velmi_dobry']),
+            atraktivita['velmi_vysoka']
+        ))
+        pravidla.append(ctrl.Rule(
+            (cena['vysoka'] | cena['velmi_vysoka']) & (stav['zly'] | stav['velmi_zly']),
+            atraktivita['velmi_nizka']
+        ))
+        popis_riadky.append("  Kombinované: Cena + Stav")
 
-        rules.append(
-            ctrl.Rule(
-                year['high'] & mileage['low'] & (cond['high'] | cond['very_high']),
-                attract['very_high']
-            )
-        )
-        rules.append(
-            ctrl.Rule(
-                year['very_low'] & mileage['very_high'] & (cond['low'] | cond['very_low']),
-                attract['very_low']
-            )
-        )
+    # 4) cena + motor
+    if all(v in vybrane_premenne for v in ['price', 'engine']):
+        cena = antecedenty['price']
+        motor = antecedenty['engine']
+        pravidla.append(ctrl.Rule(
+            (cena['velmi_nizka'] | cena['nizka']) & (motor['velky'] | motor['velmi_velky']),
+            atraktivita['velmi_vysoka']
+        ))
+        pravidla.append(ctrl.Rule(
+            (cena['vysoka'] | cena['velmi_vysoka']) & (motor['velmi_maly'] | motor['maly']),
+            atraktivita['velmi_nizka']
+        ))
+        popis_riadky.append("  Kombinované: Cena + Motor")
 
-        explain_lines.append("  year + mileage + condition_score:")
-        explain_lines.append("    IF year IS high AND mileage IS low AND condition IS high/very_high")
-        explain_lines.append("       THEN attract IS very_high")
-        explain_lines.append("    IF year IS very_low AND mileage IS very_high AND condition IS low/very_low")
-        explain_lines.append("       THEN attract IS very_low")
+    # 5) rok + motor
+    if all(v in vybrane_premenne for v in ['year', 'engine']):
+        rok = antecedenty['year']
+        motor = antecedenty['engine']
+        pravidla.append(ctrl.Rule(
+            (rok['vysoky'] | rok['velmi_vysoky']) & (motor['velky'] | motor['velmi_velky']),
+            atraktivita['velmi_vysoka']
+        ))
+        pravidla.append(ctrl.Rule(
+            (rok['velmi_nizky'] | rok['nizky']) & (motor['velmi_maly'] | motor['maly']),
+            atraktivita['velmi_nizka']
+        ))
+        popis_riadky.append("  Kombinované: Rok + Motor")
 
-    # 2) price + mileage
-    if all(v in selected_vars for v in ['price', 'mileage']):
-        price = antecedents['price']
-        mileage = antecedents['mileage']
+    # 6) najazd + motor
+    if all(v in vybrane_premenne for v in ['mileage', 'engine']):
+        najazd = antecedenty['mileage']
+        motor = antecedenty['engine']
+        pravidla.append(ctrl.Rule(
+            (najazd['velmi_maly'] | najazd['maly']) & (motor['velky'] | motor['velmi_velky']),
+            atraktivita['vysoka']
+        ))
+        pravidla.append(ctrl.Rule(
+            (najazd['velky'] | najazd['velmi_velky']) & (motor['velmi_maly'] | motor['maly']),
+            atraktivita['nizka']
+        ))
+        popis_riadky.append("  Kombinované: Najazd + Motor")
 
-        rules.append(
-            ctrl.Rule(
-                (price['very_low'] | price['low']) & (mileage['very_low'] | mileage['low']),
-                attract['very_high']
-            )
-        )
-        rules.append(
-            ctrl.Rule(
-                (price['high'] | price['very_high']) & (mileage['high'] | mileage['very_high']),
-                attract['very_low']
-            )
-        )
+    if popis_riadky[-1] == "KOMBINOVANÉ PRAVIDLÁ:":
+        popis_riadky.append("  (Pre túto kombináciu neboli použité žiadne špecifické kombinované pravidlá.)")
 
-        explain_lines.append("  price + mileage:")
-        explain_lines.append("    IF price IS very_low/low AND mileage IS very_low/low")
-        explain_lines.append("       THEN attract IS very_high")
-        explain_lines.append("    IF price IS high/very_high AND mileage IS high/very_high")
-        explain_lines.append("       THEN attract IS very_low")
-
-    # 3) price + condition
-    if all(v in selected_vars for v in ['price', 'condition_score']):
-        price = antecedents['price']
-        cond = antecedents['condition_score']
-
-        rules.append(
-            ctrl.Rule(
-                (price['very_low'] | price['low']) & (cond['high'] | cond['very_high']),
-                attract['very_high']
-            )
-        )
-        rules.append(
-            ctrl.Rule(
-                (price['high'] | price['very_high']) & (cond['low'] | cond['very_low']),
-                attract['very_low']
-            )
-        )
-
-        explain_lines.append("  price + condition_score:")
-        explain_lines.append("    IF price IS very_low/low AND condition IS high/very_high")
-        explain_lines.append("       THEN attract IS very_high")
-        explain_lines.append("    IF price IS high/very_high AND condition IS low/very_low")
-        explain_lines.append("       THEN attract IS very_low")
-
-    # 4) price + engine
-    if all(v in selected_vars for v in ['price', 'engine']):
-        price = antecedents['price']
-        engine = antecedents['engine']
-
-        rules.append(
-            ctrl.Rule(
-                (price['very_low'] | price['low']) & (engine['high'] | engine['very_high']),
-                attract['very_high']
-            )
-        )
-        rules.append(
-            ctrl.Rule(
-                (price['high'] | price['very_high']) & (engine['very_low'] | engine['low']),
-                attract['very_low']
-            )
-        )
-
-        explain_lines.append("  price + engine:")
-        explain_lines.append("    IF price IS very_low/low AND engine IS high/very_high")
-        explain_lines.append("       THEN attract IS very_high")
-        explain_lines.append("    IF price IS high/very_high AND engine IS very_low/low")
-        explain_lines.append("       THEN attract IS very_low")
-
-    # 5) year + engine
-    if all(v in selected_vars for v in ['year', 'engine']):
-        year = antecedents['year']
-        engine = antecedents['engine']
-
-        rules.append(
-            ctrl.Rule(
-                (year['high'] | year['very_high']) & (engine['high'] | engine['very_high']),
-                attract['very_high']
-            )
-        )
-        rules.append(
-            ctrl.Rule(
-                (year['very_low'] | year['low']) & (engine['very_low'] | engine['low']),
-                attract['very_low']
-            )
-        )
-
-        explain_lines.append("  year + engine:")
-        explain_lines.append("    IF year IS high/very_high AND engine IS high/very_high")
-        explain_lines.append("       THEN attract IS very_high")
-        explain_lines.append("    IF year IS very_low/low AND engine IS very_low/low")
-        explain_lines.append("       THEN attract IS very_low")
-
-    # 6) mileage + engine
-    if all(v in selected_vars for v in ['mileage', 'engine']):
-        mileage = antecedents['mileage']
-        engine = antecedents['engine']
-
-        rules.append(
-            ctrl.Rule(
-                (mileage['very_low'] | mileage['low']) & (engine['high'] | engine['very_high']),
-                attract['high']
-            )
-        )
-        rules.append(
-            ctrl.Rule(
-                (mileage['high'] | mileage['very_high']) & (engine['very_low'] | engine['low']),
-                attract['low']
-            )
-        )
-
-        explain_lines.append("  mileage + engine:")
-        explain_lines.append("    IF mileage IS very_low/low AND engine IS high/very_high")
-        explain_lines.append("       THEN attract IS high")
-        explain_lines.append("    IF mileage IS high/very_high AND engine IS very_low/low")
-        explain_lines.append("       THEN attract IS low")
-
-    if ("KOMBINOVANÉ PRAVIDLÁ:" in explain_lines and
-            explain_lines[-1] == "KOMBINOVANÉ PRAVIDLÁ:"):
-        explain_lines.append("  (Žiadne kombinované pravidlá sa nepoužili pre túto kombináciu vstupov.)")
-
-    control_system = ctrl.ControlSystem(rules)
-    sim = ctrl.ControlSystemSimulation(control_system)
-    desc_text = "\n".join(explain_lines)
-    return sim, desc_text, antecedents, attract
+    kontrolny_system = ctrl.ControlSystem(pravidla)
+    sim = ctrl.ControlSystemSimulation(kontrolny_system)
+    popis_text = "\n".join(popis_riadky)
+    return sim, popis_text, antecedenty, atraktivita
 
 
-#GUI
-class FuzzyCarApp:
+# GUI
+class FuzzyVyberAuta:
     def __init__(self, master):
         self.master = master
-        master.title("Fuzzy Car Selector")
+        master.title("Fuzzy Systém pre Výber Auta")
 
-        # modernejší vzhľad
         style = ttk.Style()
         try:
             style.theme_use('clam')
         except tk.TclError:
             pass
 
-        # info pre neskoršie analýzy
-        self.last_selected_vars = None
-        self.last_antecedents = None
+        self.posledne_vybrane_premenne = None
+        self.posledne_antecedenty = None
 
-        # checkboxy
+        # Checkboxy
         self.var_year = tk.BooleanVar(value=True)
         self.var_mileage = tk.BooleanVar(value=True)
         self.var_price = tk.BooleanVar(value=True)
@@ -452,23 +367,23 @@ class FuzzyCarApp:
         top_frame = ttk.Frame(master)
         top_frame.grid(row=0, column=0, columnspan=3, sticky="w", padx=5, pady=5)
 
-        ttk.Label(top_frame, text="Vyber vlastnosti:").grid(row=0, column=0, sticky="w")
+        ttk.Label(top_frame, text="Vyberte vlastnosti:").grid(row=0, column=0, sticky="w")
         ttk.Checkbutton(top_frame, text="Rok výroby", variable=self.var_year).grid(row=1, column=0, sticky="w")
-        ttk.Checkbutton(top_frame, text="Najazdené míle", variable=self.var_mileage).grid(row=2, column=0, sticky="w")
+        ttk.Checkbutton(top_frame, text="Najazdené km", variable=self.var_mileage).grid(row=2, column=0, sticky="w")
         ttk.Checkbutton(top_frame, text="Cena", variable=self.var_price).grid(row=3, column=0, sticky="w")
-        ttk.Checkbutton(top_frame, text="Veľkosť motora", variable=self.var_engine).grid(row=4, column=0, sticky="w")
-        ttk.Checkbutton(top_frame, text="Condition", variable=self.var_condition).grid(row=5, column=0, sticky="w")
+        ttk.Checkbutton(top_frame, text="Objem motora", variable=self.var_engine).grid(row=4, column=0, sticky="w")
+        ttk.Checkbutton(top_frame, text="Stav (Condition)", variable=self.var_condition).grid(row=5, column=0, sticky="w")
 
-        ttk.Button(top_frame, text="Vypočítať atraktívnosť",
-                   command=self.compute_attract).grid(row=6, column=0, pady=10, sticky="w")
+        ttk.Button(top_frame, text="Vypočítať atraktivitu",
+                   command=self.vypocitaj_atraktivitu).grid(row=6, column=0, pady=10, sticky="w")
 
         ttk.Button(top_frame, text="Zobraziť 3D graf (2 vstupy)",
-                   command=self.show_3d_surface).grid(row=6, column=1, padx=10, sticky="w")
+                   command=self.zobraz_3d_povrch).grid(row=6, column=1, padx=10, sticky="w")
 
         ttk.Button(top_frame, text="Detail analýzy vybraného auta",
-                   command=self.show_car_detail).grid(row=6, column=2, padx=10, sticky="w")
+                   command=self.zobraz_detail_auta).grid(row=6, column=2, padx=10, sticky="w")
 
-        # tabuľka
+        # Tabuľka (Treeview)
         self.tree = ttk.Treeview(master, columns=[], show="headings")
         self.tree.grid(row=1, column=0, columnspan=2, sticky='nsew', padx=5, pady=5)
 
@@ -476,12 +391,12 @@ class FuzzyCarApp:
         scrollbar_tree.grid(row=1, column=2, sticky='ns')
         self.tree.configure(yscrollcommand=scrollbar_tree.set)
 
-        # farebné tagy pre attract
-        self.tree.tag_configure('very_high', background='#c8f7c5')
-        self.tree.tag_configure('high', background='#e4f7c5')
-        self.tree.tag_configure('mid', background='#fff9c4')
-        self.tree.tag_configure('low', background='#ffe0b2')
-        self.tree.tag_configure('very_low', background='#ffccbc')
+        # Farebné tagy
+        self.tree.tag_configure('velmi_vysoka', background='#c8f7c5')
+        self.tree.tag_configure('vysoka', background='#e4f7c5')
+        self.tree.tag_configure('stredna', background='#fff9c4')
+        self.tree.tag_configure('nizka', background='#ffe0b2')
+        self.tree.tag_configure('velmi_nizka', background='#ffccbc')
 
         ttk.Label(master, text="Použité fuzzy intervaly a pravidlá:").grid(
             row=2, column=0, columnspan=3, sticky="w", padx=5, pady=(5, 0)
@@ -499,86 +414,63 @@ class FuzzyCarApp:
         master.grid_columnconfigure(0, weight=1)
         master.grid_columnconfigure(1, weight=1)
 
-    def compute_attract(self):
-        selected_vars = []
-        use_year = self.var_year.get()
-        use_mileage = self.var_mileage.get()
-        use_price = self.var_price.get()
-        use_engine = self.var_engine.get()
-        use_condition = self.var_condition.get()
+    def vypocitaj_atraktivitu(self):
+        vybrane_premenne = []
+        if self.var_year.get(): vybrane_premenne.append('year')
+        if self.var_mileage.get(): vybrane_premenne.append('mileage')
+        if self.var_price.get(): vybrane_premenne.append('price')
+        if self.var_engine.get(): vybrane_premenne.append('engine')
+        if self.var_condition.get(): vybrane_premenne.append('condition_score')
 
-        if use_year:
-            selected_vars.append('year')
-        if use_mileage:
-            selected_vars.append('mileage')
-        if use_price:
-            selected_vars.append('price')
-        if use_engine:
-            selected_vars.append('engine')
-        if use_condition:
-            selected_vars.append('condition_score')
-
-        if not selected_vars:
+        if not vybrane_premenne:
             messagebox.showwarning("Upozornenie", "Musíš vybrať aspoň jednu vlastnosť.")
             return
 
         try:
-            system, desc_text, antecedents, _ = create_fuzzy_system(df, selected_vars)
+            system, popis_text, antecedenty, _ = vytvor_fuzzy_system(df, vybrane_premenne)
         except Exception as e:
             messagebox.showerror("Chyba", f"Nepodarilo sa vytvoriť fuzzy systém: {e}")
             return
 
-        #uložíme pre 3D graf / detail auta
-        self.last_selected_vars = selected_vars
-        self.last_antecedents = antecedents
+        self.posledne_vybrane_premenne = vybrane_premenne
+        self.posledne_antecedenty = antecedenty
 
         self.text_rules.delete("1.0", tk.END)
-        self.text_rules.insert(tk.END, desc_text)
+        self.text_rules.insert(tk.END, popis_text)
 
-        results = []
+        vysledky = []
 
         for _, row in df.iterrows():
             system.reset()
+            if 'year' in vybrane_premenne:
+                system.input['rok'] = float(np.clip(row['year'], df['year'].min(), df['year'].max()))
+            if 'mileage' in vybrane_premenne:
+                system.input['najazd'] = float(np.clip(row['mileage'], df['mileage'].min(), df['mileage'].max()))
+            if 'price' in vybrane_premenne:
+                system.input['cena'] = float(np.clip(row['price'], df['price'].min(), df['price'].max()))
+            if 'engine' in vybrane_premenne:
+                system.input['motor'] = float(np.clip(row['engine size'], df['engine size'].min(), df['engine size'].max()))
+            if 'condition_score' in vybrane_premenne:
+                system.input['stav'] = float(np.clip(row['condition_score'], 0, 100))
 
-            if 'year' in selected_vars:
-                val = float(np.clip(row['year'], df['year'].min(), df['year'].max()))
-                system.input['year'] = val
+            try:
+                system.compute()
+                # Výsledok zaokrúhlený na 3 desatinné miesta
+                vysledky.append(round(system.output['atraktivita'], 3))
+            except:
+                vysledky.append(0.0)
 
-            if 'mileage' in selected_vars:
-                val = float(np.clip(row['mileage'], df['mileage'].min(), df['mileage'].max()))
-                system.input['mileage'] = val
+        df['atraktivita'] = vysledky
+        df_sorted = df.sort_values(by='atraktivita', ascending=False)
 
-            if 'price' in selected_vars:
-                val = float(np.clip(row['price'], df['price'].min(), df['price'].max()))
-                system.input['price'] = val
-
-            if 'engine' in selected_vars:
-                val = float(np.clip(row['engine size'], df['engine size'].min(), df['engine size'].max()))
-                system.input['engine'] = val
-
-            if 'condition_score' in selected_vars:
-                cond_val = float(np.clip(row['condition_score'], 0, 100))
-                system.input['condition_score'] = cond_val
-
-            system.compute()
-            results.append(round(system.output['attract'], 2))
-
-        df['attract'] = results
-        df_sorted = df.sort_values(by='attract', ascending=False)
-
-        #stĺpce v tabuľke – _id skryjeme
+        # Konfigurácia stĺpcov
         columns = ['_id', 'brand', 'model']
-        if use_year:
-            columns.append('year')
-        if use_mileage:
-            columns.append('mileage')
-        if use_price:
-            columns.append('price')
-        if use_engine:
-            columns.append('engine size')
-        if use_condition:
-            columns.append('condition_score')
-        columns.append('attract')
+        if 'year' in vybrane_premenne: columns.append('year')
+        if 'mileage' in vybrane_premenne: columns.append('mileage')
+        if 'price' in vybrane_premenne: columns.append('price')
+        if 'engine' in vybrane_premenne: columns.append('engine size')
+        if 'condition_score' in vybrane_premenne: columns.append('condition_score')
+        columns.append('atraktivita')
 
         self.tree["columns"] = columns
         for col in columns:
@@ -591,46 +483,46 @@ class FuzzyCarApp:
         for i in self.tree.get_children():
             self.tree.delete(i)
 
-        for _, row in df_sorted.head(10).iterrows():
+        for _, row in df_sorted.head(15).iterrows():
             values = [row[c] for c in columns]
-            score = row['attract']
-            if score >= 80:
-                tag = 'very_high'
-            elif score >= 65:
-                tag = 'high'
-            elif score >= 45:
-                tag = 'mid'
-            elif score >= 25:
-                tag = 'low'
+            score = row['atraktivita']
+            
+            # Prahy pre farbenie (0-1 škála)
+            if score >= 0.80:
+                tag = 'velmi_vysoka'
+            elif score >= 0.65:
+                tag = 'vysoka'
+            elif score >= 0.45:
+                tag = 'stredna'
+            elif score >= 0.25:
+                tag = 'nizka'
             else:
-                tag = 'very_low'
+                tag = 'velmi_nizka'
+            
             self.tree.insert("", "end", values=values, tags=(tag,))
 
-        df_sorted.to_csv('car_price_prediction_filtered.csv', index=False)
-        messagebox.showinfo("Hotovo", "Výsledky uložené do 'car_price_prediction_filtered.csv'")
+        df_sorted.to_csv('vysledky_atraktivity_auta.csv', index=False)
+        messagebox.showinfo("Hotovo", "Výsledky uložené do 'vysledky_atraktivity_auta.csv'")
 
-    #3D surface graf pre presne 2 vstupy
-    def show_3d_surface(self):
-        if self.last_selected_vars is None:
-            messagebox.showwarning("Upozornenie", "Najprv spusti výpočet atraktívnosti.")
+    # 3D graf
+    def zobraz_3d_povrch(self):
+        if self.posledne_vybrane_premenne is None:
+            messagebox.showwarning("Upozornenie", "Najprv spusti výpočet atraktivity.")
             return
 
-        if len(self.last_selected_vars) != 2:
+        if len(self.posledne_vybrane_premenne) != 2:
             messagebox.showwarning(
                 "Upozornenie",
                 "3D graf funguje len pre presne 2 vybrané vstupy (napr. Cena + Motor)."
             )
             return
 
-        var_x, var_y = self.last_selected_vars
+        var_x, var_y = self.posledne_vybrane_premenne
 
-        #mapovanie na názvy stĺpcov v df
+        # Mapovanie fuzzy názvov na názvy stĺpcov v df
         df_map = {
-            'year': 'year',
-            'mileage': 'mileage',
-            'price': 'price',
-            'engine': 'engine size',
-            'condition_score': 'condition_score'
+            'year': 'year', 'mileage': 'mileage', 'price': 'price',
+            'engine': 'engine size', 'condition_score': 'condition_score'
         }
 
         x_col = df_map[var_x]
@@ -639,36 +531,48 @@ class FuzzyCarApp:
         x_min, x_max = df[x_col].min(), df[x_col].max()
         y_min, y_max = df[y_col].min(), df[y_col].max()
 
+        # Stav je špeciálny (0-100)
+        if var_x == 'condition_score': x_min, x_max = 0, 100
+        if var_y == 'condition_score': y_min, y_max = 0, 100
+
         X = np.linspace(x_min, x_max, 30)
         Y = np.linspace(y_min, y_max, 30)
         XX, YY = np.meshgrid(X, Y)
         ZZ = np.zeros_like(XX)
 
-        #vytvoríme čerstvý fuzzy systém pre tieto 2 vstupy
-        system, _, _, _ = create_fuzzy_system(df, self.last_selected_vars)
+        system, _, _, _ = vytvor_fuzzy_system(df, self.posledne_vybrane_premenne)
+
+        # Mapovanie premenných do vstupov simulácie
+        input_map = {'year': 'rok', 'mileage': 'najazd', 'price': 'cena', 'engine': 'motor', 'condition_score': 'stav'}
+        
+        input_x = input_map[var_x]
+        input_y = input_map[var_y]
 
         for i in range(XX.shape[0]):
             for j in range(XX.shape[1]):
                 system.reset()
-                system.input[var_x] = float(XX[i, j])
-                system.input[var_y] = float(YY[i, j])
-                system.compute()
-                ZZ[i, j] = system.output['attract']
+                system.input[input_x] = float(XX[i, j])
+                system.input[input_y] = float(YY[i, j])
+                try:
+                    system.compute()
+                    ZZ[i, j] = system.output['atraktivita']
+                except:
+                    ZZ[i, j] = 0.0
 
         fig = plt.figure()
         ax = fig.add_subplot(111, projection='3d')
         surf = ax.plot_surface(XX, YY, ZZ, cmap='viridis')
         ax.set_xlabel(var_x)
         ax.set_ylabel(var_y)
-        ax.set_zlabel('attract')
-        ax.set_title(f'3D surface: {var_x} vs {var_y} -> attract')
+        ax.set_zlabel('atraktivita (0-1)')
+        ax.set_title(f'3D povrch: {var_x} vs {var_y} -> atraktivita')
         fig.colorbar(surf, shrink=0.5, aspect=10)
-        plt.show()
+        plt.show() 
 
-    #Detail analýzy jedného auta
-    def show_car_detail(self):
-        if self.last_selected_vars is None or self.last_antecedents is None:
-            messagebox.showwarning("Upozornenie", "Najprv spusti výpočet atraktívnosti.")
+    # Detail analýzy
+    def zobraz_detail_auta(self):
+        if self.posledne_vybrane_premenne is None:
+            messagebox.showwarning("Upozornenie", "Najprv spusti výpočet atraktivity.")
             return
 
         selected = self.tree.focus()
@@ -680,12 +584,11 @@ class FuzzyCarApp:
         cols = self.tree["columns"]
         row_dict = dict(zip(cols, values))
 
-        #nájdeme riadok podľa _id (jednoznačné)
         row_id = int(row_dict['_id'])
         row = df.loc[row_id]
 
-        antecedents = self.last_antecedents
-        selected_vars = self.last_selected_vars
+        antecedenty = self.posledne_antecedenty
+        vybrane_premenne = self.posledne_vybrane_premenne
 
         win = tk.Toplevel(self.master)
         win.title(f"Detail analýzy - {row['brand']} {row['model']}")
@@ -695,42 +598,40 @@ class FuzzyCarApp:
 
         text.insert(tk.END, f"Auto: {row['brand']} {row['model']}\n")
         text.insert(tk.END, f"Rok: {row['year']}\n")
-        text.insert(tk.END, f"Price: {row['price']}\n")
-        text.insert(tk.END, f"Mileage: {row['mileage']}\n")
-        text.insert(tk.END, f"Engine size: {row['engine size']}\n")
-        text.insert(tk.END, f"Condition score: {row['condition_score']}\n")
-        text.insert(tk.END, f"Attract: {row['attract']}\n\n")
+        text.insert(tk.END, f"Cena: {row['price']}\n")
+        text.insert(tk.END, f"Najazdené: {row['mileage']}\n")
+        text.insert(tk.END, f"Objem motora: {row['engine size']}\n")
+        text.insert(tk.END, f"Stav skóre: {row['condition_score']}\n")
+        text.insert(tk.END, f"Výsledná atraktivita (0-1): {row['atraktivita']}\n\n")
 
-        text.insert(tk.END, "Fuzzy členstvo pre vybrané vstupy:\n")
+        text.insert(tk.END, "Stupeň fuzzy členstva (µ) pre vybrané vstupy:\n")
 
-        for var in selected_vars:
-            ant = antecedents[var]
-            if var == 'year':
-                val = row['year']
-            elif var == 'mileage':
-                val = row['mileage']
-            elif var == 'price':
-                val = row['price']
-            elif var == 'engine':
-                val = row['engine size']
-            elif var == 'condition_score':
-                val = row['condition_score']
-            else:
-                continue
+        # Mapovanie stĺpcov na fuzzy antecedenty
+        fuzzy_map = {
+            'year': ('rok', 'year'),
+            'mileage': ('najazd', 'mileage'),
+            'price': ('cena', 'price'),
+            'engine': ('motor', 'engine size'),
+            'condition_score': ('stav', 'condition_score')
+        }
 
-            text.insert(tk.END, f"\n{var} = {val:.2f}\n")
+        for var_name in vybrane_premenne:
+            fuzzy_name, df_col = fuzzy_map[var_name]
+            ant = antecedenty[var_name]
+            val = row[df_col]
+
+            text.insert(tk.END, f"\n{var_name} = {val:.2f}\n")
             for term_name, term_mf in ant.terms.items():
                 mu = fuzz.interp_membership(ant.universe, term_mf.mf, val)
                 text.insert(text.index("end"),
-                            f"  µ_{var}({term_name}) = {mu:.3f}\n")
+                            f"  µ_{fuzzy_name}({term_name}) = {mu:.3f}\n") 
 
         text.insert(tk.END,
-                    "\nPoznámka: Hodnoty µ ukazujú, do akej miery dané auto patrí "
-                    "do jednotlivých fuzzy množín.\n")
+                    "\nPoznámka: Hodnoty µ (Stupeň členstva) ukazujú, do akej miery dané auto patrí "
+                    "do jednotlivých fuzzy množín (napr. 'low', 'mid', 'high').\n")
 
 
-#spustenie aplikácie 
-root = tk.Tk()
-app = FuzzyCarApp(root)
-root.mainloop()
-
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = FuzzyVyberAuta(root)
+    root.mainloop()
