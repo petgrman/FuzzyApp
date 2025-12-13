@@ -8,13 +8,10 @@ from tkinter import ttk, messagebox
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
 
-# Načítanie CSV a predbežná úprava dát
 try:
-    # Predpokladá sa, že 'car_price_prediction_.csv' je v rovnakej zložke
     df = pd.read_csv('car_price_prediction_.csv')
     df.columns = df.columns.str.lower()
 except FileNotFoundError:
-    # Vytvorenie základných dát, ak súbor chýba
     data = {
         'year': [2010, 2015, 2020, 2018, 2005],
         'mileage': [150000, 80000, 20000, 40000, 200000],
@@ -26,13 +23,11 @@ except FileNotFoundError:
     }
     df = pd.DataFrame(data)
 
-# Zabezpečíme, že vstupy sú číselné
 numeric_cols = ['year', 'mileage', 'price', 'engine size']
 for col in numeric_cols:
     if col in df.columns:
         df[col] = pd.to_numeric(df[col], errors='coerce')
 
-# Prevod stavu auta na skóre (New / Used / Like New)
 condition_map = {
     'Used': 30, 'Like New': 80, 'New': 100,
     'used': 30, 'like new': 80, 'new': 100
@@ -41,14 +36,12 @@ condition_map = {
 if 'condition' in df.columns:
     df['condition_score'] = df['condition'].map(condition_map)
 else:
-    df['condition_score'] = 60  # záložný priemer
+    df['condition_score'] = 60  
 
-# Odstránime riadky s NaN a pridáme ID
 required_cols = ['year', 'mileage', 'price', 'engine size', 'condition_score', 'brand', 'model']
 df = df.dropna(subset=required_cols).reset_index(drop=True)
-df['_id'] = df.index  # unikátne ID pre každý riadok
+df['_id'] = df.index  
 
-# Pomocná funkcia na štatistiky
 def zisti_statistiky(seria):
     return {
         'min': float(seria.min()),
@@ -58,7 +51,6 @@ def zisti_statistiky(seria):
         'max': float(seria.max())
     }
 
-# Definícia fuzzy systému
 def vytvor_fuzzy_system(df_local, vybrane_premenne):
     """
     Funkcia vracia:
@@ -76,13 +68,8 @@ def vytvor_fuzzy_system(df_local, vybrane_premenne):
     popis_riadky.append("Vybrané parametre: " + ", ".join(vybrane_premenne))
     popis_riadky.append("")
 
-    # --- UPRAVENÁ SEKCIA PRE ATRAKTIVITU (0-1) ---
-    # Fuzzy výstup: Atraktivita (Interval 0.0 do 1.0)
-    # Defuzzification: centroid (stredná hodnota)
     atraktivita = ctrl.Consequent(np.linspace(0, 1, 101), 'atraktivita')
-    atraktivita.defuzzify_method = 'centroid' # Nastaví defuzzifikáciu na strednú hodnotu
-
-    # Päť úrovní atraktivity, škálované na [0, 1]
+    atraktivita.defuzzify_method = 'centroid' 
     atraktivita['velmi_nizka'] = fuzz.trimf(atraktivita.universe, [0.00, 0.00, 0.25])
     atraktivita['nizka']       = fuzz.trimf(atraktivita.universe, [0.15, 0.30, 0.45])
     atraktivita['stredna']     = fuzz.trimf(atraktivita.universe, [0.40, 0.50, 0.60])
@@ -97,9 +84,6 @@ def vytvor_fuzzy_system(df_local, vybrane_premenne):
     popis_riadky.append("  velmi_vysoka ≈ [0.75, 1.00, 1.00]")
     popis_riadky.append(f"  Metóda defuzzifikácie: {atraktivita.defuzzify_method} (stredná hodnota)")
     popis_riadky.append("")
-    # --- KONIEC UPRAVENEJ SEKCIÍ ---
-
-    # Vytvorenie fuzzy vstupov podľa výberu
     for var in vybrane_premenne:
         if var == 'year':
             stats = zisti_statistiky(df_local['year'])
@@ -195,7 +179,6 @@ def vytvor_fuzzy_system(df_local, vybrane_premenne):
             popis_riadky.append("  velmi_dobry= [75, 100, 100]")
             popis_riadky.append("")
 
-    # PRAVIDLÁ: Základné
     pravidla = []
     popis_riadky.append("ZÁKLADNÉ PRAVIDLÁ (pre jednotlivé premenné):")
 
@@ -248,7 +231,6 @@ def vytvor_fuzzy_system(df_local, vybrane_premenne):
     popis_riadky.append("")
     popis_riadky.append("KOMBINOVANÉ PRAVIDLÁ:")
 
-    # 1) rok + najazd + stav
     if all(v in vybrane_premenne for v in ['year', 'mileage', 'condition_score']):
         rok = antecedenty['year']
         najazd = antecedenty['mileage']
@@ -263,7 +245,6 @@ def vytvor_fuzzy_system(df_local, vybrane_premenne):
         ))
         popis_riadky.append("  Kombinované: Rok + Najazd + Stav")
 
-    # 2) cena + najazd
     if all(v in vybrane_premenne for v in ['price', 'mileage']):
         cena = antecedenty['price']
         najazd = antecedenty['mileage']
@@ -277,7 +258,6 @@ def vytvor_fuzzy_system(df_local, vybrane_premenne):
         ))
         popis_riadky.append("  Kombinované: Cena + Najazd")
 
-    # 3) cena + stav
     if all(v in vybrane_premenne for v in ['price', 'condition_score']):
         cena = antecedenty['price']
         stav = antecedenty['condition_score']
@@ -291,7 +271,6 @@ def vytvor_fuzzy_system(df_local, vybrane_premenne):
         ))
         popis_riadky.append("  Kombinované: Cena + Stav")
 
-    # 4) cena + motor
     if all(v in vybrane_premenne for v in ['price', 'engine']):
         cena = antecedenty['price']
         motor = antecedenty['engine']
@@ -305,7 +284,6 @@ def vytvor_fuzzy_system(df_local, vybrane_premenne):
         ))
         popis_riadky.append("  Kombinované: Cena + Motor")
 
-    # 5) rok + motor
     if all(v in vybrane_premenne for v in ['year', 'engine']):
         rok = antecedenty['year']
         motor = antecedenty['engine']
@@ -319,7 +297,6 @@ def vytvor_fuzzy_system(df_local, vybrane_premenne):
         ))
         popis_riadky.append("  Kombinované: Rok + Motor")
 
-    # 6) najazd + motor
     if all(v in vybrane_premenne for v in ['mileage', 'engine']):
         najazd = antecedenty['mileage']
         motor = antecedenty['engine']
@@ -342,7 +319,6 @@ def vytvor_fuzzy_system(df_local, vybrane_premenne):
     return sim, popis_text, antecedenty, atraktivita
 
 
-# GUI
 class FuzzyVyberAuta:
     def __init__(self, master):
         self.master = master
@@ -357,7 +333,6 @@ class FuzzyVyberAuta:
         self.posledne_vybrane_premenne = None
         self.posledne_antecedenty = None
 
-        # Checkboxy
         self.var_year = tk.BooleanVar(value=True)
         self.var_mileage = tk.BooleanVar(value=True)
         self.var_price = tk.BooleanVar(value=True)
@@ -383,7 +358,6 @@ class FuzzyVyberAuta:
         ttk.Button(top_frame, text="Detail analýzy vybraného auta",
                    command=self.zobraz_detail_auta).grid(row=6, column=2, padx=10, sticky="w")
 
-        # Tabuľka (Treeview)
         self.tree = ttk.Treeview(master, columns=[], show="headings")
         self.tree.grid(row=1, column=0, columnspan=2, sticky='nsew', padx=5, pady=5)
 
@@ -391,7 +365,6 @@ class FuzzyVyberAuta:
         scrollbar_tree.grid(row=1, column=2, sticky='ns')
         self.tree.configure(yscrollcommand=scrollbar_tree.set)
 
-        # Farebné tagy
         self.tree.tag_configure('velmi_vysoka', background='#c8f7c5')
         self.tree.tag_configure('vysoka', background='#e4f7c5')
         self.tree.tag_configure('stredna', background='#fff9c4')
@@ -455,7 +428,6 @@ class FuzzyVyberAuta:
 
             try:
                 system.compute()
-                # Výsledok zaokrúhlený na 3 desatinné miesta
                 vysledky.append(round(system.output['atraktivita'], 3))
             except:
                 vysledky.append(0.0)
@@ -463,7 +435,6 @@ class FuzzyVyberAuta:
         df['atraktivita'] = vysledky
         df_sorted = df.sort_values(by='atraktivita', ascending=False)
 
-        # Konfigurácia stĺpcov
         columns = ['_id', 'brand', 'model']
         if 'year' in vybrane_premenne: columns.append('year')
         if 'mileage' in vybrane_premenne: columns.append('mileage')
@@ -487,7 +458,6 @@ class FuzzyVyberAuta:
             values = [row[c] for c in columns]
             score = row['atraktivita']
             
-            # Prahy pre farbenie (0-1 škála)
             if score >= 0.80:
                 tag = 'velmi_vysoka'
             elif score >= 0.65:
@@ -504,7 +474,6 @@ class FuzzyVyberAuta:
         df_sorted.to_csv('vysledky_atraktivity_auta.csv', index=False)
         messagebox.showinfo("Hotovo", "Výsledky uložené do 'vysledky_atraktivity_auta.csv'")
 
-    # 3D graf
     def zobraz_3d_povrch(self):
         if self.posledne_vybrane_premenne is None:
             messagebox.showwarning("Upozornenie", "Najprv spusti výpočet atraktivity.")
@@ -519,7 +488,6 @@ class FuzzyVyberAuta:
 
         var_x, var_y = self.posledne_vybrane_premenne
 
-        # Mapovanie fuzzy názvov na názvy stĺpcov v df
         df_map = {
             'year': 'year', 'mileage': 'mileage', 'price': 'price',
             'engine': 'engine size', 'condition_score': 'condition_score'
@@ -531,7 +499,6 @@ class FuzzyVyberAuta:
         x_min, x_max = df[x_col].min(), df[x_col].max()
         y_min, y_max = df[y_col].min(), df[y_col].max()
 
-        # Stav je špeciálny (0-100)
         if var_x == 'condition_score': x_min, x_max = 0, 100
         if var_y == 'condition_score': y_min, y_max = 0, 100
 
@@ -542,7 +509,6 @@ class FuzzyVyberAuta:
 
         system, _, _, _ = vytvor_fuzzy_system(df, self.posledne_vybrane_premenne)
 
-        # Mapovanie premenných do vstupov simulácie
         input_map = {'year': 'rok', 'mileage': 'najazd', 'price': 'cena', 'engine': 'motor', 'condition_score': 'stav'}
         
         input_x = input_map[var_x]
@@ -569,7 +535,6 @@ class FuzzyVyberAuta:
         fig.colorbar(surf, shrink=0.5, aspect=10)
         plt.show() 
 
-    # Detail analýzy
     def zobraz_detail_auta(self):
         if self.posledne_vybrane_premenne is None:
             messagebox.showwarning("Upozornenie", "Najprv spusti výpočet atraktivity.")
@@ -606,7 +571,6 @@ class FuzzyVyberAuta:
 
         text.insert(tk.END, "Stupeň fuzzy členstva (µ) pre vybrané vstupy:\n")
 
-        # Mapovanie stĺpcov na fuzzy antecedenty
         fuzzy_map = {
             'year': ('rok', 'year'),
             'mileage': ('najazd', 'mileage'),
